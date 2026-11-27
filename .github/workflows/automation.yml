@@ -1,5 +1,5 @@
 
-name: AI Moral Story Automation
+name: AI Moral Story - Google Flow Story Pack
 
 on:
   workflow_dispatch:
@@ -31,16 +31,16 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Generate AI Story Video
+      - name: Generate Google Flow Story Pack
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python main.py
 
-      - name: Save Generated Video
+      - name: Save Google Flow Story Pack
         uses: actions/upload-artifact@v4
         with:
-          name: AI-Moral-Story-Video
+          name: Google-Flow-3-Minute-Story-Pack
           path: output/
           if-no-files-found: error
           retention-days: 7
