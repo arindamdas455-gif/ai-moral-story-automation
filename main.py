@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from google import genai
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from moviepy import ImageClip, concatenate_videoclips
 
 OUT = Path("output")
@@ -59,7 +59,27 @@ def make_background(index, caption):
                            fill=(35, 45, 78), outline=(230, 190, 90), width=3)
     draw.text((65, 485), "HINDI MORAL STORY", fill=(255, 220, 120))
     draw.text((65, 550), f"SCENE {index + 1}", fill="white")
-    draw.text((65, 650), caption[:70], fill=(220, 230, 255))
+
+    font_path = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"
+    try:
+        hindi_font = ImageFont.truetype(font_path, 34)
+    except OSError:
+        hindi_font = ImageFont.load_default()
+
+    # Wrap Hindi text into short readable lines.
+    words = caption.split()
+    lines, current = [], ""
+    for word in words:
+        candidate = (current + " " + word).strip()
+        if len(candidate) > 28 and current:
+            lines.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        lines.append(current)
+    draw.multiline_text((65, 650), "\\n".join(lines[:5]),
+                        font=hindi_font, fill=(255, 255, 255), spacing=18)
     return image
 
 
