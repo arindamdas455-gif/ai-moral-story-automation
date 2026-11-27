@@ -1,36 +1,32 @@
 import os
 import random
 import time
+import zipfile
 from pathlib import Path
+from datetime import datetime, timezone
 
 from google import genai
-from PIL import Image, ImageDraw, ImageFont
-from moviepy import ImageClip, concatenate_videoclips
 
 OUT = Path("output")
 OUT.mkdir(exist_ok=True)
 API_KEY = os.environ.get("GEMINI_API_KEY")
 if not API_KEY:
     raise RuntimeError("GEMINI_API_KEY repository secret is missing.")
+
 client = genai.Client(api_key=API_KEY)
 MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
 
-def make_story():
-    prompt = """
-Write an original emotional Hindi moral story for a YouTube Short.
-Length: about 90-120 Hindi words. Include a short title first and a clear moral.
-Return only the story in Hindi.
-"""
+def ask_gemini(prompt, label):
     last_error = None
     for model in MODELS:
         for attempt in range(3):
             try:
-                print(f"Generating story with {model}, attempt {attempt + 1}/3")
+                print(f"{label}: {model}, attempt {attempt + 1}/3")
                 response = client.models.generate_content(model=model, contents=prompt)
-                story = (response.text or "").strip()
-                if story:
-                    return story
+                result = (response.text or "").strip()
+                if result:
+                    return result
                 raise RuntimeError("Gemini returned empty text")
             except Exception as exc:
                 last_error = exc
@@ -45,69 +41,143 @@ Return only the story in Hindi.
                 delay = min(30, 5 * (2 ** attempt)) + random.randint(0, 3)
                 print(f"Retrying after {delay}s")
                 time.sleep(delay)
-    raise RuntimeError(f"All Gemini models failed: {last_error}")
+    raise RuntimeError(f"{label} failed on all available models: {last_error}")
 
 
-def make_background(index, caption):
-    image = Image.new("RGB", (720, 1280), (17, 24, 48))
-    draw = ImageDraw.Draw(image)
-    random.seed(index + 10)
-    for _ in range(100):
-        x, y = random.randint(0, 720), random.randint(0, 1280)
-        draw.ellipse((x, y, x + 3, y + 3), fill=(220, 225, 255))
-    draw.rounded_rectangle((35, 430, 685, 850), radius=28,
-                           fill=(35, 45, 78), outline=(230, 190, 90), width=3)
-    draw.text((65, 485), "HINDI MORAL STORY", fill=(255, 220, 120))
-    draw.text((65, 550), f"SCENE {index + 1}", fill="white")
-
-    font_path = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"
-    try:
-        hindi_font = ImageFont.truetype(font_path, 34)
-    except OSError:
-        hindi_font = ImageFont.load_default()
-
-    # Wrap Hindi text into short readable lines.
-    words = caption.split()
-    lines, current = [], ""
-    for word in words:
-        candidate = (current + " " + word).strip()
-        if len(candidate) > 28 and current:
-            lines.append(current)
-            current = word
-        else:
-            current = candidate
-    if current:
-        lines.append(current)
-    draw.multiline_text((65, 650), "\\n".join(lines[:5]),
-                        font=hindi_font, fill=(255, 255, 255), spacing=18)
-    return image
+def make_story():
+    prompt = """
+Write a powerful, original Hindi emotional moral story for a 3-minute YouTube
+landscape film. Aim for 380-450 Hindi words so narration can fill about 3 minutes.
+Audience: family-friendly Indian viewers. Use a strong opening hook in the first
+10 seconds, clear stakes, emotional build-up, a surprising but believable twist,
+natural dialogue, and a satisfying ending with a memorable moral.
+Use 3-4 characters maximum. Keep locations practical for AI video generation.
+Make the story cinematic and visually describable. Avoid clichés where possible.
+Output in Hindi only, with this structure:
+शीर्षक: ...
+कहानी:
+...
+संवाद:
+...
+सीख: ...
+Do not include production notes or scene prompts.
+"""
+    return ask_gemini(prompt, "Generating 3-minute Hindi story")
 
 
-def make_video(story):
-    lines = [line.strip() for line in story.splitlines() if line.strip()]
-    title = lines[0] if lines else "A Moral Story"
-    body = " ".join(lines[1:]) if len(lines) > 1 else story
-    words = body.split()
-    chunks = [" ".join(words[i:i + 12]) for i in range(0, len(words), 12)] or ["A new story"]
+def make_scene_prompts(story):
+    prompt = f"""
+You are a professional live-action AI film director and Google Flow prompt engineer.
+Turn the Hindi story below into 10 consecutive cinematic scenes covering the entire
+story, designed to be assembled into one approximately 3-minute film.
 
-    clips = []
-    for i in range(5):
-        image = make_background(i, chunks[min(i, len(chunks) - 1)])
-        image_path = OUT / f"scene_{i}.png"
-        image.save(image_path)
-        clips.append(ImageClip(str(image_path)).with_duration(8))
+STORY:
+{story}
 
-    video = concatenate_videoclips(clips, method="compose")
-    video_path = OUT / "moral_story.mp4"
-    video.write_videofile(str(video_path), fps=24, codec="libx264",
-                          audio=False, logger="bar")
-    (OUT / "story.txt").write_text(title + "\n\n" + story, encoding="utf-8")
-    if not video_path.exists() or video_path.stat().st_size == 0:
-        raise RuntimeError("Video file was not created.")
-    print(f"VIDEO CREATED: {video_path} ({video_path.stat().st_size} bytes)")
+Return in Hindi/English mix suitable for Google Flow. Include:
+1. A concise character bible first: exact age, face, hair, clothing, body type.
+2. Exactly 10 numbered scene prompts in chronological order.
+3. For every scene specify: duration target (total across scenes about 180 seconds),
+visual action, natural body movement, facial expressions, camera movement, location,
+lighting, ambient sound, exact Hindi dialogue/voice-over where applicable.
+4. Keep every character's face, hairstyle, age and clothing consistent across scenes.
+5. Include realistic walking, running, sitting, hand gestures and accurate speaking
+mouth movements whenever dialogue occurs.
+6. Use live-action photorealism, Indian setting, cinematic natural lighting, 16:9.
+7. Avoid text rendered inside footage, watermarks, cartoon look, frozen characters,
+unrealistic physics, face changes, extra fingers and random costume changes.
+8. End with a strong emotional final shot and moral.
+Make each scene prompt self-contained but repeat the character consistency details.
+Do not change the story or invent a different ending.
+"""
+    return ask_gemini(prompt, "Generating Flow scene prompts")
+
+
+def build_master_prompt(story, scenes):
+    return f"""GOOGLE FLOW AGENT — CREATE A COMPLETE CINEMATIC FILM
+
+Create a complete approximately 3-minute (180-second) ultra-realistic live-action
+Hindi short film from the story and scene plan below. This is the full film, NOT a
+trailer, teaser, storyboard, slideshow, or single still image.
+
+OUTPUT:
+- Landscape 16:9 throughout (target 1920x1080 or highest available).
+- Approximately 180 seconds total runtime.
+- Realistic live-action Indian characters and locations.
+- Natural Hindi dialogue, believable voice acting and accurate lip-sync.
+- Natural human motion: walking, running, sitting, turning, hand gestures,
+  emotional reactions and realistic interaction with objects.
+- Cinematic camera movement, close-ups, medium shots and establishing shots.
+- Natural ambient sound and subtle emotional background music.
+- Maintain exact character identity, age, face, hairstyle and clothing continuity.
+- Generate all scenes in chronological order and assemble them into one continuous film.
+- Use transitions that preserve story continuity. Do not end after the first clip.
+- Do not generate subtitles or random text inside footage; captions can be added later.
+- If one generation cannot cover the full runtime, create the scenes as separate clips
+  and use the available Flow scene/timeline tools to assemble them in order.
+- Do not claim completion unless the full sequence has actually been generated.
+
+FULL HINDI STORY:
+{story}
+
+CHARACTER BIBLE AND SCENE-BY-SCENE DIRECTOR PLAN:
+{scenes}
+
+FINAL QUALITY CHECK:
+Check that the same characters appear consistently, every scene follows the story,
+dialogue is audible and synchronized, the film is landscape 16:9, and the ending is
+complete. Produce the assembled film if the available Flow tools support it.
+"""
+
+
+def write_pack(story, scenes):
+    master = build_master_prompt(story, scenes)
+    character_start = scenes.find("CHARACTER")
+    scene_start = scenes.find("1.")
+    if character_start >= 0 and scene_start > character_start:
+        character_bible = scenes[character_start:scene_start].strip()
+    else:
+        character_bible = "Use the character bible at the beginning of SCENE_PROMPTS.txt."
+
+    (OUT / "STORY_HINDI.txt").write_text(story + "\n", encoding="utf-8")
+    (OUT / "MASTER_PROMPT_GOOGLE_FLOW.txt").write_text(master + "\n", encoding="utf-8")
+    (OUT / "SCENE_PROMPTS.txt").write_text(scenes + "\n", encoding="utf-8")
+    (OUT / "CHARACTER_BIBLE.txt").write_text(character_bible + "\n", encoding="utf-8")
+    readme = """GOOGLE FLOW STORY PACK
+
+Start here:
+1. Open MASTER_PROMPT_GOOGLE_FLOW.txt.
+2. Copy the complete prompt and paste it into Google Flow Agent.
+3. Ask Flow Agent to create all scenes in order and assemble the complete 16:9 film.
+4. If Flow creates separate clips, arrange them in SceneBuilder/timeline in scene order.
+5. Export the finished video in the highest available quality.
+
+Other files:
+- STORY_HINDI.txt: complete Hindi story
+- SCENE_PROMPTS.txt: 10 detailed scene prompts and character continuity guide
+- CHARACTER_BIBLE.txt: character reference notes
+
+Important: This pack prepares prompts automatically. Google Flow generation, clip assembly
+and export may still require user interaction. A 3-minute single-click generation is not
+guaranteed by Flow.
+"""
+    (OUT / "READ_ME_FIRST.txt").write_text(readme, encoding="utf-8")
+
+    zip_path = OUT / "GOOGLE_FLOW_3_MIN_STORY_PACK.zip"
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in (
+            "READ_ME_FIRST.txt",
+            "MASTER_PROMPT_GOOGLE_FLOW.txt",
+            "STORY_HINDI.txt",
+            "SCENE_PROMPTS.txt",
+            "CHARACTER_BIBLE.txt",
+        ):
+            archive.write(OUT / name, arcname=name)
+    print(f"STORY PACK CREATED: {zip_path} ({zip_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":
     story = make_story()
-    print("\n--- GENERATED HINDI STORY ---\n" + story)
-    make_video(story)
+    scenes = make_scene_prompts(story)
+    write_pack(story, scenes)
+    print("\nSUCCESS: Google Flow story pack is ready.")
